@@ -1,3 +1,4 @@
+
 def generate_insights(
     mood,
     sleep,
@@ -7,34 +8,50 @@ def generate_insights(
 ):
     insights = []
 
+    # Mood pattern
+    if mood <= 4:
+        insights.append(
+            "You reported a low mood today. "
+            "Consider taking some time for activities that help you feel better."
+        )
+
+    # Sleep pattern
     if sleep < 6:
         insights.append(
-            "Your average sleep is low and may be contributing to emotional fatigue."
+            "You reported less than 6 hours of sleep. "
+            "Insufficient sleep may affect your mood and energy."
         )
 
+    # Screen time
     if screen_time > 8:
         insights.append(
-            "High screen time may be increasing cognitive overload."
+            "Your screen time is relatively high. "
+            "Consider taking regular screen breaks."
         )
 
+    # Text and facial signal comparison
     if discordance > 0.5:
         insights.append(
-            "Your written and facial emotions appear inconsistent."
+            "Your text and facial expression signals differ. "
+            "These signals are estimates and may not reflect how you feel internally."
         )
 
-    if burnout_score > 70:
+    # Wellness score
+    if burnout_score >= 70:
         insights.append(
-            "Your current pattern resembles elevated burnout risk."
+            "Your current inputs indicate elevated wellness strain. "
+            "Consider reviewing your sleep, workload and daily routine."
+        )
+    elif burnout_score >= 40:
+        insights.append(
+            "Your current inputs indicate moderate wellness strain. "
+            "Pay attention to changes in your daily habits and mood."
+        )
+
+    if not insights:
+        insights.append(
+            "No prominent wellness concerns were identified from this check-in. "
+            "Continue tracking your daily patterns."
         )
 
     return insights
-test_insights = generate_insights(
-    mood=4,
-    sleep=5.5,
-    screen_time=9,
-    discordance=0.62,
-    burnout_score=67
-)
-
-for insight in test_insights:
-    print("-", insight)

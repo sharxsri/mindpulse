@@ -1,3 +1,4 @@
+
 import streamlit as st
 import sqlite3
 import pandas as pd
@@ -7,175 +8,243 @@ DB_NAME = "mindpulse.db"
 
 st.set_page_config(
     page_title="MindPulse Dashboard",
+    page_icon="🧠",
     layout="wide"
 )
 
-st.title("🧠 MindPulse Emotional Insights Dashboard")
+st.title("MindPulse Emotional Insights Dashboard")
+st.caption("Your personal journal, mood and wellness patterns.")
 
 # Load data
 conn = sqlite3.connect(DB_NAME)
+
 df = pd.read_sql_query(
     "SELECT * FROM emotion_logs",
     conn
 )
+
 conn.close()
+
+# Support older database column names
+df.rename(
+    columns={
+        "dominant_text_emotion": "text_emotion",
+        "dominant_face_emotion": "face_emotion"
+    },
+    inplace=True
+)
 
 if df.empty:
     st.warning("No check-ins found yet. Run main.py first.")
+
 else:
-
-    # Convert timestamp
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
-
-    # ==========================
-    # Raw Data
-    # ==========================
-
-    st.subheader("Recent Check-ins")
-
-    st.dataframe(
-        df.sort_values(
-            "timestamp",
-            ascending=False
-        ),
-        use_container_width=True
+    df["timestamp"] = pd.to_datetime(
+        df["timestamp"],
+        errors="coerce"
     )
 
-    # ==========================
-    # Metrics
-    # ==========================
+    df = df.dropna(subset=["timestamp"])
+    df = df.sort_values("timestamp")
 
-    col1, col2, col3 = st.columns(3)
+    if df.empty:
+        st.warning("No valid check-in timestamps found.")
 
-    with col1:
-        st.metric(
-            "Average Mood",
-            round(df["mood_score"].mean(), 2)
+    else:
+        # Metrics
+      
+        st.subheader("Your Overview")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        with col1:
+            st.metric(
+                "Average Mood",
+                f"{df['mood_score'].mean():.1f}/10"
+            )
+
+        with col2:
+            st.metric(
+                "Average Sleep",
+                f"{df['sleep_hours'].mean():.1f} hrs"
+            )
+
+        with col3:
+            st.metric(
+                "Average Discordance",
+                f"{df['discordance_score'].mean():.2f}"
+            )
+
+        with col4:
+            st.metric(
+                "Latest Wellness Score",
+                f"{df['wellness_score'].iloc[-1]}/100"
+                if pd.notna(df['wellness_score'].iloc[-1])
+                else "Not available"
+            )
+
+
+        st.divider()
+
+        # Mood Trend
+        st.subheader("Mood Trend")
+
+        fig_mood = px.line(
+            df,
+            x="timestamp",
+            y="mood_score",
+            markers=True,
+            title="Mood Over Time",
+            range_y=[0, 10]
         )
 
-    with col2:
-        st.metric(
-            "Average Sleep",
-            round(df["sleep_hours"].mean(), 2)
+        st.plotly_chart(
+            fig_mood,
+            use_container_width=True
         )
 
-    with col3:
-        st.metric(
-            "Average Discordance",
-            round(df["discordance_score"].mean(), 2)
+        # Wellness Score Trend
+        st.subheader("Wellness Strain Trend")
+
+        wellness_df = df.dropna(subset=["wellness_score"])
+
+        if not wellness_df.empty:
+            fig_wellness = px.line(
+                wellness_df,
+                x="timestamp",
+                y="wellness_score",
+                markers=True,
+                title="Wellness Score Over Time",
+                range_y=[0, 100]
+            )
+
+            st.plotly_chart(
+                fig_wellness,
+                use_container_width=True
+            )
+        else:
+            st.info("No wellness scores available yet.")
+
+
+        # Sleep Trend
+        st.subheader("Sleep Patterns")
+
+        fig_sleep = px.line(
+            df,
+            x="timestamp",
+            y="sleep_hours",
+            markers=True,
+            title="Sleep Hours Over Time"
         )
 
-    # ==========================
-    # Mood Trend
-    # ==========================
+        st.plotly_chart(
+            fig_sleep,
+            use_container_width=True
+        )
 
-    st.subheader("Mood Trend")
+        # Discordance Trend
+        st.subheader("Text and Facial Signal Comparison")
 
-    fig_mood = px.line(
-        df,
-        x="timestamp",
-        y="mood_score",
-        markers=True,
-        title="Mood Over Time"
-    )
+        fig_discordance = px.line(
+            df,
+            x="timestamp",
+            y="discordance_score",
+            markers=True,
+            title="Signal Discordance Over Time"
+        )
 
-    st.plotly_chart(
-        fig_mood,
-        use_container_width=True
-    )
+        st.plotly_chart(
+            fig_discordance,
+            use_container_width=True
+        )
 
-    # ==========================
-    # Discordance Trend
-    # ==========================
+        # Sleep vs Mood
+        st.subheader("Sleep vs Mood")
 
-    st.subheader("Discordance Trend")
+        fig_relationship = px.scatter(
+            df,
+            x="sleep_hours",
+            y="mood_score",
+            size="screen_time",
+            hover_data=["text_emotion", "face_emotion"],
+            title="Sleep and Mood Relationship"
+        )
 
-    fig_discordance = px.line(
-        df,
-        x="timestamp",
-        y="discordance_score",
-        markers=True,
-        title="Discordance Over Time"
-    )
+        st.plotly_chart(
+            fig_relationship,
+            use_container_width=True
+        )
 
-    st.plotly_chart(
-        fig_discordance,
-        use_container_width=True
-    )
+        # Text Emotion Distribution
+        st.subheader("Text Emotion Distribution")
 
-    # ==========================
-    # Sleep vs Mood
-    # ==========================
+        emotion_counts = (
+            df["text_emotion"]
+            .value_counts()
+            .reset_index()
+        )
 
-    st.subheader("Sleep vs Mood")
+        emotion_counts.columns = ["emotion", "count"]
 
-    fig_sleep = px.scatter(
-        df,
-        x="sleep_hours",
-        y="mood_score",
-        size="screen_time",
-        hover_data=[
-            "text_emotion",
-            "face_emotion"
-        ],
-        title="Sleep vs Mood Relationship"
-    )
+        fig_emotions = px.bar(
+            emotion_counts,
+            x="emotion",
+            y="count",
+            title="Detected Text Emotions"
+        )
 
-    st.plotly_chart(
-        fig_sleep,
-        use_container_width=True
-    )
+        st.plotly_chart(
+            fig_emotions,
+            use_container_width=True
+        )
 
-    # ==========================
-    # Emotion Distribution
-    # ==========================
+        # Face Emotion Distribution
+        st.subheader("Facial Emotion Distribution")
 
-    st.subheader("Emotion Counts")
+        face_counts = (
+            df["face_emotion"]
+            .value_counts()
+            .reset_index()
+        )
 
-    emotion_counts = (
-        df["text_emotion"]
-        .value_counts()
-        .reset_index()
-    )
+        face_counts.columns = ["emotion", "count"]
 
-    emotion_counts.columns = [
-        "emotion",
-        "count"
-    ]
+        fig_face = px.bar(
+            face_counts,
+            x="emotion",
+            y="count",
+            title="Detected Facial Expressions"
+        )
 
-    fig_emotions = px.bar(
-        emotion_counts,
-        x="emotion",
-        y="count",
-        title="Detected Text Emotions"
-    )
+        st.plotly_chart(
+            fig_face,
+            use_container_width=True
+        )
 
-    st.plotly_chart(
-        fig_emotions,
-        use_container_width=True
-    )
+        
+        # Latest Check-in
+        st.divider()
+        st.subheader("Latest Check-in")
 
-    # ==========================
-    # Recent Insights
-    # ==========================
+        latest = df.iloc[-1]
 
-    st.subheader("Latest Emotional Snapshot")
+        col1, col2 = st.columns(2)
 
-    latest = df.sort_values(
-        "timestamp",
-        ascending=False
-    ).iloc[0]
+        with col1:
+            st.write("**Text Emotion:**", latest["text_emotion"])
+            st.write("**Facial Expression:**", latest["face_emotion"])
+            st.write("**Mood Score:**", f"{latest['mood_score']}/10")
 
-    st.info(
-        f"""
-        **Text Emotion:** {latest['text_emotion']}
+            st.write(
+                "**Wellness Level:**",
+                latest["wellness_label"]
+            )
 
-        **Face Emotion:** {latest['face_emotion']}
+        with col2:
+            st.write("**Sleep:**", f"{latest['sleep_hours']} hours")
+            st.write("**Screen Time:**", f"{latest['screen_time']} hours")
+            st.write("**Discordance:**", latest["discordance_score"])
 
-        **Discordance Score:** {latest['discordance_score']}
-
-        **Mood:** {latest['mood_score']}/10
-
-        **Sleep:** {latest['sleep_hours']} hours
-        """
-    )
+        st.caption(
+            "These are estimated signals and self-reported patterns, "
+            "not clinical assessments or diagnoses."
+        )

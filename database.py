@@ -1,7 +1,9 @@
+
 import sqlite3
 from datetime import datetime
 
 DB_NAME = "mindpulse.db"
+
 
 def create_table():
     conn = sqlite3.connect(DB_NAME)
@@ -17,15 +19,43 @@ def create_table():
             mood_score INTEGER,
             sleep_hours REAL,
             screen_time REAL,
-            discordance_score REAL
+            discordance_score REAL,
+            wellness_score INTEGER,
+            wellness_label TEXT
         )
     """)
+
+    # Add new columns to an existing database without deleting old records
+    cursor.execute("PRAGMA table_info(emotion_logs)")
+    existing_columns = [
+        column[1] for column in cursor.fetchall()
+    ]
+
+    if "wellness_score" not in existing_columns:
+        cursor.execute(
+            "ALTER TABLE emotion_logs ADD COLUMN wellness_score INTEGER"
+        )
+
+    if "wellness_label" not in existing_columns:
+        cursor.execute(
+            "ALTER TABLE emotion_logs ADD COLUMN wellness_label TEXT"
+        )
 
     conn.commit()
     conn.close()
 
 
-def save_log(journal_text, text_emotion, face_emotion, mood_score, sleep_hours, screen_time, discordance_score):
+def save_log(
+    journal_text,
+    text_emotion,
+    face_emotion,
+    mood_score,
+    sleep_hours,
+    screen_time,
+    discordance_score,
+    wellness_score,
+    wellness_label
+):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
 
@@ -38,9 +68,11 @@ def save_log(journal_text, text_emotion, face_emotion, mood_score, sleep_hours, 
             mood_score,
             sleep_hours,
             screen_time,
-            discordance_score
+            discordance_score,
+            wellness_score,
+            wellness_label
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         datetime.now().isoformat(),
         journal_text,
@@ -49,23 +81,25 @@ def save_log(journal_text, text_emotion, face_emotion, mood_score, sleep_hours, 
         mood_score,
         sleep_hours,
         screen_time,
-        discordance_score
+        discordance_score,
+        wellness_score,
+        wellness_label
     ))
 
     conn.commit()
     conn.close()
 
 
-create_table()
+def get_logs():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
 
-save_log(
-    journal_text="I feel tired but I am trying to stay okay.",
-    text_emotion="sadness",
-    face_emotion="neutral",
-    mood_score=5,
-    sleep_hours=6,
-    screen_time=8,
-    discordance_score=0.42
-)
+    cursor.execute("""
+        SELECT * FROM emotion_logs
+        ORDER BY timestamp DESC
+    """)
 
-print("Data saved successfully.")
+    logs = cursor.fetchall()
+    conn.close()
+
+    return logs
