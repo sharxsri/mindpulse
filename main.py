@@ -1,13 +1,13 @@
 
 from transformers import pipeline
 from deepface import DeepFace
-from sklearn.metrics.pairwise import cosine_similarity
+from fusion import fuse_emotions
 import cv2
-import numpy as np
 
 from database import create_table, save_log
 from burnout_engine import calculate_burnout_risk, risk_label
 from insights import generate_insights
+
 
 EMOTION_ORDER = [
     "joy", "sadness", "anger", "fear",
@@ -23,6 +23,7 @@ FACE_TO_TEXT_MAP = {
     "disgust": "disgust",
     "neutral": "neutral"
 }
+
 
 def analyze_text_emotion(journal_text):
     classifier = pipeline(
@@ -50,8 +51,14 @@ def analyze_text_emotion(journal_text):
 
     return dominant_emotion, vector
 
+
 def analyze_face_emotion():
     cap = cv2.VideoCapture(0)
+
+    if not cap.isOpened():
+        print("Could not access webcam.")
+        cap.release()
+        return None, None
 
     print("Opening webcam...")
     print("Press SPACE to capture your face.")
@@ -65,11 +72,10 @@ def analyze_face_emotion():
             ret, frame = cap.read()
 
             if not ret:
-                print("Could not access webcam.")
+                print("Could not read webcam frame.")
                 break
 
             cv2.imshow("MindPulse Face Capture", frame)
-
             key = cv2.waitKey(1)
 
             if key == ord(" "):
@@ -105,6 +111,7 @@ def analyze_face_emotion():
                 break
 
             elif key == ord("q"):
+                print("Face capture cancelled.")
                 break
 
     finally:
@@ -113,34 +120,42 @@ def analyze_face_emotion():
 
     return dominant_face_emotion, face_vector
 
-def calculate_discordance(text_vector, face_vector):
-    text_array = np.array([text_vector])
-    face_array = np.array([face_vector])
-
-    similarity = cosine_similarity(
-        text_array,
-        face_array
-    )[0][0]
-
-    discordance = 1 - similarity
-
-    return round(float(discordance), 3)
 
 def main():
     create_table()
 
     print("\nWelcome to MindPulse Check-In\n")
 
+    # Journal input
     journal_text = input("Write your journal entry: ")
 
     if not journal_text.strip():
         print("Journal entry cannot be empty.")
         return
 
-    mood_score = int(input("Mood score today (1-10): "))
-    sleep_hours = float(input("Sleep hours last night: "))
-    screen_time = float(input("Screen time today in hours: "))
+    # Behavioural inputs with validation
+    try:
+        mood_score = int(input("Mood score today (1-10): "))
+        sleep_hours = float(input("Sleep hours last night: "))
+        screen_time = float(input("Screen time today in hours: "))
 
+        if not 1 <= mood_score <= 10:
+            print("Mood score must be between 1 and 10.")
+            return
+
+        if not 0 <= sleep_hours <= 24:
+            print("Sleep hours must be between 0 and 24.")
+            return
+
+        if not 0 <= screen_time <= 24:
+            print("Screen time must be between 0 and 24.")
+            return
+
+    except ValueError:
+        print("Please enter valid numeric values.")
+        return
+
+    # Text emotion detection
     print("\nAnalyzing journal text...")
 
     dominant_text_emotion, text_vector = analyze_text_emotion(
@@ -149,23 +164,29 @@ def main():
 
     print("Text emotion:", dominant_text_emotion)
 
+    # Facial emotion detection
     print("\nNow capturing facial emotion...")
 
     dominant_face_emotion, face_vector = analyze_face_emotion()
 
     if face_vector is None:
-        print("Face capture cancelled.")
+        print("Face capture unavailable. Check-in was not saved.")
         return
 
     print("Face emotion:", dominant_face_emotion)
 
-    discordance_score = calculate_discordance(
+    # Multimodal fusion
+    fused_vector, fused_emotion, similarity_score, discordance_score = fuse_emotions(
         text_vector,
         face_vector
     )
 
-    print("\nDiscordance score:", discordance_score)
+    print("\nFusion Results:")
+    print("Fused Emotion:", fused_emotion)
+    print("Similarity Score:", similarity_score)
+    print("Discordance Score:", discordance_score)
 
+    # Wellness scoring
     wellness_score = calculate_burnout_risk(
         mood_score=mood_score,
         sleep_hours=sleep_hours,
@@ -178,7 +199,8 @@ def main():
 
     print("\nWellness Strain Score:", wellness_score)
     print("Wellness Level:", wellness_label)
-        # Generate personalized insights
+
+    # Personalized insights
     personalized_insights = generate_insights(
         mood=mood_score,
         sleep=sleep_hours,
@@ -192,41 +214,35 @@ def main():
     for insight in personalized_insights:
         print("-", insight)
 
-    if discordance_score > 0.5:
-        print("Insight: Your written and facial signals differ.")
-    else:
-        print("Insight: Your written and facial signals appear similar.")
+   
+    # Save check-in to database
+    try:
+        save_log(
+            journal_text=journal_text,
+            text_emotion=dominant_text_emotion,
+            face_emotion=dominant_face_emotion,
+            fused_emotion=fused_emotion,
+            text_vector=text_vector,
+            face_vector=face_vector,
+            fused_vector=fused_vector,
+            similarity_score=similarity_score,
+            mood_score=mood_score,
+            sleep_hours=sleep_hours,
+            screen_time=screen_time,
+            discordance_score=discordance_score,
+            wellness_score=wellness_score,
+            wellness_label=wellness_label
+        )
 
-    save_log(
-        journal_text=journal_text,
-        text_emotion=dominant_text_emotion,
-        face_emotion=dominant_face_emotion,
-        mood_score=mood_score,
-        sleep_hours=sleep_hours,
-        screen_time=screen_time,
-        discordance_score=discordance_score,
-        wellness_score=wellness_score,
-        wellness_label=wellness_label
-    )
+        print("\nCheck-in saved successfully.")
 
-    print("\nCheck-in saved successfully.")
+    except Exception as error:
+        print("\nCould not save check-in:", error)
+
+
+    except Exception as error:
+        print("\nCould not save check-in:", error)
 
 
 if __name__ == "__main__":
     main()
-
-# Personalized Insights
-st.subheader("Personalized Insights")
-
-latest = df.sort_values("timestamp").iloc[-1]
-
-dashboard_insights = generate_insights(
-    mood=latest["mood_score"],
-    sleep=latest["sleep_hours"],
-    screen_time=latest["screen_time"],
-    discordance=latest["discordance_score"],
-    burnout_score=latest["wellness_score"]
-)
-
-for insight in dashboard_insights:
-    st.info(insight)
