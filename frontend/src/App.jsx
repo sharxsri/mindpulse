@@ -313,8 +313,6 @@ function App() {
   function scheduleQuietCheck(urgent) {
     cancelQuietCheck();
     quietTimerRef.current = setTimeout(() => {
-      setCheckOnMe({ urgent });
-
       let allowed = false;
       try {
         allowed = JSON.parse(localStorage.getItem("mindpulse-reminders"))?.checkIn;
@@ -322,7 +320,11 @@ function App() {
         allowed = false;
       }
 
-      if (allowed && "Notification" in window && Notification.permission === "granted") {
+      if (!allowed) return;
+
+      setCheckOnMe({ urgent });
+
+      if ("Notification" in window && Notification.permission === "granted") {
         const note = new Notification("MindPulse", {
           body: "Just checking in. How are you doing? You matter."
         });
