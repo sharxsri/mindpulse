@@ -13,6 +13,7 @@ import json
 import urllib.request
 
 from database import create_table, save_checkin_log, get_logs
+from chat_store import create_chat_table, save_exchange, get_messages, delete_messages, get_context, get_themes
 from fusion import fuse_emotions
 from burnout_engine import calculate_burnout_risk, risk_label
 from backend.companion import generate_response
@@ -51,6 +52,7 @@ text_classifier = None
 face_classifier = None
 
 create_table()
+create_chat_table()
 
 
 class FrameRejected(ValueError):
@@ -309,14 +311,8 @@ class JournalRequest(BaseModel):
     journal_text: str
 
 
-class ChatMessage(BaseModel):
-    role: str
-    content: str
-
-
 class CompanionRequest(BaseModel):
     message: str
-    conversation_history: list[ChatMessage] = []
 
 
 @app.get("/")
@@ -412,7 +408,9 @@ async def complete_checkin(
             except FrameRejected:
                 face = None
 
-        if face:
+        used_face = face if face and face["status"] == "estimated" else None
+
+        if used_face:
             face_emotion = face["emotion"]
             face_vector = face["vector"]
             fused_vector, fused_emotion, similarity, discordance = fuse_emotions(
@@ -458,7 +456,7 @@ async def complete_checkin(
         return {
             "saved": True,
             "text_emotion": text_emotion,
-            "face_emotion": face_emotion,
+            "face_emotion": face.get("emotion"),
             "fused_emotion": fused_emotion,
             "similarity_score": similarity,
             "discordance_score": discordance,
@@ -487,6 +485,22 @@ async def get_checkin_history():
         raise HTTPException(status_code=500, detail=str(error))
 
 
+@app.get("/chat-history")
+def chat_history():
+    return {"messages": get_messages()}
+
+
+@app.get("/chat-themes")
+def chat_themes(start: str = "", end: str = ""):
+    return {"themes": get_themes(start, end)}
+
+
+@app.delete("/chat-history")
+def clear_chat_history():
+    delete_messages()
+    return {"deleted": True}
+
+
 @app.post("/companion")
 async def companion_endpoint(request: CompanionRequest):
     message = request.message.strip()
@@ -497,16 +511,18 @@ async def companion_endpoint(request: CompanionRequest):
     if len(message) > 2000:
         raise HTTPException(status_code=400, detail="Message is too long.")
 
-    history = [
-        {"role": item.role, "content": item.content}
-        for item in request.conversation_history[-4:]
-        if item.role in ["user", "assistant"]
-    ]
+    history = get_context(message)
 
     def stream_companion():
+        reply = ""
+
         try:
             for chunk in generate_response(message, conversation_history=history):
+                reply += chunk.get("response", "")
                 yield json.dumps(chunk) + "\n"
+
+            if reply:
+                save_exchange(message, reply)
         except Exception as error:
             yield json.dumps({"error": str(error)}) + "\n"
 

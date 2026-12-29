@@ -18,11 +18,15 @@ import {
   ResponsiveContainer
 } from "recharts";
 import "./App.css";
+import ReportCard from "./ReportCard";
+import Reminders from "./Reminders";
 
 const API = "http://127.0.0.1:8000";
 
 function App() {
   const [view, setView] = useState("journal");
+  const [checkOnMe, setCheckOnMe] = useState(null);
+  const quietTimerRef = useRef(null);
   const [journal, setJournal] = useState("");
 
   const [chatMessages, setChatMessages] = useState([]);
@@ -302,12 +306,64 @@ function App() {
     });
   }
 
+  function cancelQuietCheck() {
+    clearTimeout(quietTimerRef.current);
+  }
+
+  function scheduleQuietCheck(urgent) {
+    cancelQuietCheck();
+    quietTimerRef.current = setTimeout(() => {
+      setCheckOnMe({ urgent });
+
+      let allowed = false;
+      try {
+        allowed = JSON.parse(localStorage.getItem("mindpulse-reminders"))?.checkIn;
+      } catch {
+        allowed = false;
+      }
+
+      if (allowed && "Notification" in window && Notification.permission === "granted") {
+        const note = new Notification("MindPulse", {
+          body: "Just checking in. How are you doing? You matter."
+        });
+        note.onclick = () => {
+          window.focus();
+          setView("chat");
+        };
+      }
+    }, (urgent ? 2 : 5) * 60 * 1000);
+  }
+
+  async function loadChatHistory() {
+    try {
+      const response = await fetch(`${API}/chat-history`);
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setChatMessages(data.messages || []);
+    } catch {
+      setChatError("Could not load your earlier chat.");
+    }
+  }
+
+  async function deleteChatHistory() {
+    if (!window.confirm("Delete your whole chat history? This cannot be undone.")) return;
+
+    try {
+      const response = await fetch(`${API}/chat-history`, { method: "DELETE" });
+      if (!response.ok) throw new Error();
+      setChatMessages([]);
+      setChatError("");
+      cancelQuietCheck();
+      setCheckOnMe(null);
+    } catch {
+      setChatError("Could not delete your chat history.");
+    }
+  }
+
   async function sendChatMessage() {
     const messageToSend = chatInput.trim();
 
     if (!messageToSend || chatLoading) return;
-
-    const previousMessages = chatMessages.slice(-4);
 
     setChatMessages(previous => [
       ...previous,
@@ -318,15 +374,15 @@ function App() {
     setChatInput("");
     setChatLoading(true);
     setChatError("");
+    cancelQuietCheck();
+    setCheckOnMe(null);
+    let intent = "";
 
     try {
       const response = await fetch(`${API}/companion`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: messageToSend,
-          conversation_history: previousMessages
-        })
+        body: JSON.stringify({ message: messageToSend })
       });
 
       if (!response.ok) {
@@ -354,6 +410,9 @@ function App() {
         const chunk = JSON.parse(line);
         if (chunk.error) {
           throw new Error(chunk.error);
+        }
+        if (chunk.intent) {
+          intent = chunk.intent;
         }
         if (chunk.response) {
           assistantResponse += chunk.response;
@@ -386,6 +445,9 @@ function App() {
         return updated;
       });
     } finally {
+      if (["urgent_support", "sadness", "anxiety"].includes(intent)) {
+        scheduleQuietCheck(intent === "urgent_support");
+      }
       setChatLoading(false);
     }
   }
@@ -474,6 +536,7 @@ function App() {
 
   useEffect(() => {
     fetchCheckinHistory();
+    loadChatHistory();
 
     return () => {
       if (streamRef.current) {
@@ -756,7 +819,36 @@ function App() {
             <h3>
               <MessageCircle size={18} /> MindPulse Companion
             </h3>
-            <p>Talk about your day whenever you need to.</p>
+            <p>
+              Talk about your day whenever you need to. Chats are saved on this
+              computer.
+            </p>
+            {chatMessages.length > 0 && (
+              <button
+                className="stop-button"
+                style={{ alignSelf: "flex-end", marginBottom: 12 }}
+                onClick={deleteChatHistory}
+                disabled={chatLoading}
+              >
+                Delete chat history
+              </button>
+            )}
+
+            {checkOnMe && (
+              <div className="face-result" style={{ margin: "0 0 12px" }}>
+                <p>
+                  Hey, just checking in. How are you doing right now? Talking to
+                  someone you trust can help.
+                </p>
+                <p>
+                  Free support in India: Tele-MANAS 14416.
+                  {checkOnMe.urgent && " If you are in immediate danger, call 112 now."}
+                </p>
+                <button className="primary-button" onClick={() => setCheckOnMe(null)}>
+                  Close
+                </button>
+              </div>
+            )}
 
             <div className="chat-messages">
               {chatMessages.length === 0 && (
@@ -769,7 +861,7 @@ function App() {
               {chatMessages.map((chatMessage, index) => (
                 <div key={index} className={`chat-message ${chatMessage.role}`}>
                   {chatMessage.content ||
-                    (chatLoading && chatMessage.role === "assistant" ? "Thinking..." : "")}
+                    (chatLoading && chatMessage.role === "assistant" ? "Thinking... this can take up to 30 seconds" : "")}
                 </div>
               ))}
             </div>
@@ -781,7 +873,10 @@ function App() {
                 type="text"
                 placeholder="Share what's on your mind..."
                 value={chatInput}
-                onChange={e => setChatInput(e.target.value)}
+                onChange={e => {
+                  setChatInput(e.target.value);
+                  cancelQuietCheck();
+                }}
                 onKeyDown={e => {
                   if (e.key === "Enter") sendChatMessage();
                 }}
@@ -800,6 +895,7 @@ function App() {
         </div>
 
         <section className="dashboard-section" hidden={view !== "dashboard"}>
+          <Reminders history={checkinHistory} />
           <div className="card">
             <h2>MindPulse Dashboard</h2>
             <p>Your wellness patterns based on saved check-ins.</p>
@@ -905,6 +1001,7 @@ function App() {
         </section>
 
         <section className="history-section" hidden={view !== "dashboard"}>
+          <ReportCard history={checkinHistory} />
           <div className="card">
             <h2>Previous Check-ins</h2>
             <p>Your saved journal and daily check-in records.</p>

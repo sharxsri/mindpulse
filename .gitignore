@@ -4,3 +4,8 @@ venv/
 .venv/
 .env
 mindpulse.db
+node_modules/
+mindpulse.db
+.env
+.venv/
+__pycache__/
