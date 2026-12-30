@@ -5,7 +5,8 @@ import {
   BookOpen,
   MessageCircle,
   LayoutDashboard,
-  Send
+  Send,
+  History
 } from "lucide-react";
 import {
   LineChart,
@@ -18,8 +19,10 @@ import {
   ResponsiveContainer
 } from "recharts";
 import "./App.css";
+import "./Polish.css";
 import ReportCard from "./ReportCard";
 import Reminders from "./Reminders";
+import HistoryView from "./HistoryView";
 
 const API = "http://127.0.0.1:8000";
 
@@ -550,7 +553,8 @@ function App() {
   const navItems = [
     { id: "journal", label: "Daily Check-in", Icon: BookOpen },
     { id: "chat", label: "Companion", Icon: MessageCircle },
-    { id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }
+    { id: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
+    { id: "history", label: "History", Icon: History }
   ];
 
   const estimate = getStableEstimate(facialSamplesRef.current);
@@ -569,11 +573,35 @@ function App() {
   ];
 
   function renderScores(scores) {
-    return Object.entries(scores).map(([emotion, score]) => (
-      <p key={emotion}>
-        {emotion}: {(score * 100).toFixed(1)}%
-      </p>
-    ));
+    return Object.entries(scores)
+      .sort((x, y) => y[1] - x[1])
+      .slice(0, 3)
+      .map(([emotion, score]) => (
+        <div className="score-row" key={emotion}>
+          <span>{emotion}</span>
+          <span className="score-track">
+            <span className="score-fill" style={{ width: `${score * 100}%` }} />
+          </span>
+          <span>{Math.round(score * 100)}%</span>
+        </div>
+      ));
+  }
+
+  function getWeeklyInsight() {
+    const weekAgo = Date.now() - 7 * 86400000;
+    const week = checkinHistory.filter(entry => new Date(entry.timestamp).getTime() >= weekAgo);
+
+    if (week.length < 3) {
+      return `You have ${week.length} check-in(s) in the last 7 days. Add at least 3 to see a weekly summary.`;
+    }
+
+    const describe = field => {
+      const values = week.map(entry => Number(entry[field]));
+      const mean = values.reduce((x, y) => x + y, 0) / values.length;
+      return `averaged ${mean.toFixed(1)} (from ${Math.min(...values)} to ${Math.max(...values)})`;
+    };
+
+    return `Across ${week.length} check-ins this week, your mood ${describe("mood_score")} and your sleep hours ${describe("sleep_hours")}.`;
   }
 
   return (
@@ -741,7 +769,7 @@ function App() {
                 <Camera size={18} /> Your Live Space
               </h3>
 
-              <div className="camera-preview">
+              <div className="camera-preview" hidden={!cameraActive}>
                 <video ref={videoRef} autoPlay muted playsInline />
                 {!cameraActive && (
                   <div className="camera-overlay">
@@ -801,17 +829,20 @@ function App() {
 
               <canvas ref={canvasRef} style={{ display: "none" }} />
 
-              <p className="camera-note">
+<details>
+                <summary>How facial analysis works</summary>
+  <p className="camera-note">
                 Facial analysis is optional. When enabled, MindPulse estimates
                 facial-expression scores every 3 seconds while the camera is on.
                 Only scores and timestamps are stored, not camera images. These
                 estimates are experimental and do not establish how you feel.
               </p>
+              </details>
             </div>
 
             <div className="card insight-card">
-              <h3>Daily Reflection</h3>
-              <p>Your wellness journey starts with understanding your own patterns.</p>
+              <h3>Your week</h3>
+              <p>{getWeeklyInsight()}</p>
             </div>
           </div>
         </section>
@@ -933,14 +964,14 @@ function App() {
 
             <div className="card emotion-trends-card">
               <h3>Emotion Trends</h3>
-              <p>How your detected emotions change across check-ins.</p>
+              <p>Each line is an estimated share for one emotion. Higher means the models leaned more towards it.</p>
 
               {trendData.length === 0 ? (
                 <p>Complete a check-in to see your emotion trends.</p>
               ) : (
                 <ResponsiveContainer width="100%" height={320}>
                   <LineChart data={trendData}>
-                    <CartesianGrid strokeDasharray="3 3" />
+                    <CartesianGrid vertical={false} stroke="#eee8e4" />
                     <XAxis dataKey="date" />
                     <YAxis
                       domain={[0, 1]}
@@ -949,7 +980,7 @@ function App() {
                     <Tooltip formatter={value => `${(Number(value) * 100).toFixed(1)}%`} />
                     <Legend />
                     {lines.map(([key, color]) => (
-                      <Line key={key} type="monotone" dataKey={key} stroke={color} />
+                      <Line key={key} type="monotone" dataKey={key} stroke={color} strokeWidth={2} dot={{ r: 2 }} />
                     ))}
                   </LineChart>
                 </ResponsiveContainer>
@@ -957,14 +988,18 @@ function App() {
             </div>
 
             <div className="card">
-              <h3>Text vs Facial Emotion</h3>
-              <p>Comparison of emotions detected from your journal and facial samples.</p>
+              <h3>Emotion Alignment</h3>
+              <p>Whether the journal and face estimates agreed. A difference can simply be model error.</p>
 
               {comparisonData.length === 0 ? (
                 <p>Complete a check-in with facial analysis enabled to see comparisons.</p>
               ) : (
                 <div className="emotion-comparison-list">
-                  {comparisonData.map((entry, index) => (
+                  <p>
+                    Matched in {comparisonData.filter(e => e.text === e.face).length} of{" "}
+                    {comparisonData.length} check-ins. Showing the latest 5.
+                  </p>
+                  {comparisonData.slice(-5).reverse().map((entry, index) => (
                     <div className="comparison-row" key={index}>
                       <strong>{entry.date}</strong>
                       <span>Text: {entry.text}</span>
@@ -976,75 +1011,20 @@ function App() {
               )}
             </div>
 
-            <div className="card">
-              <h3>Wellness Strain Overview</h3>
-
-              {checkinHistory.length === 0 ? (
-                <p>Complete a check-in to see your wellness data.</p>
-              ) : (
-                checkinHistory.map((entry, index) => (
-                  <p key={entry.id ?? index}>
-                    {entry.timestamp
-                      ? new Date(entry.timestamp).toLocaleString()
-                      : `Check-in ${index + 1}`}
-                    {" — "}
-                    {entry.wellness_score ?? "—"}/100
-                    {" · "}
-                    {entry.wellness_label || "Not available"}
-                  </p>
-                ))
-              )}
-
-              <p className="camera-note">
-                Wellness Strain is an experimental indicator, not a medical diagnosis.
-              </p>
-            </div>
           </div>
         </section>
 
         <section className="history-section" hidden={view !== "dashboard"}>
           <ReportCard history={checkinHistory} />
-          <div className="card">
-            <h2>Previous Check-ins</h2>
-            <p>Your saved journal and daily check-in records.</p>
+        </section>
 
-            <button
-              className="primary-button"
-              onClick={fetchCheckinHistory}
-              disabled={historyLoading}
-            >
-              {historyLoading ? "Loading..." : "Refresh History"}
-            </button>
-
-            {historyError && <p className="error-message">{historyError}</p>}
-
-            {checkinHistory.length === 0 ? (
-              <p>No saved check-ins yet.</p>
-            ) : (
-              checkinHistory.map((entry, index) => (
-                <div className="face-result" key={entry.id ?? index}>
-                  <h3>Check-in {checkinHistory.length - index}</h3>
-                  <p>
-                    <strong>Date:</strong>{" "}
-                    {entry.timestamp
-                      ? new Date(entry.timestamp).toLocaleString()
-                      : "Not available"}
-                  </p>
-                  <p><strong>Journal:</strong> {entry.journal_text || "—"}</p>
-                  <p><strong>Journal emotion:</strong> {entry.text_emotion || "—"}</p>
-                  <p><strong>Facial expression:</strong> {entry.face_emotion || "Not analysed"}</p>
-                  <p><strong>Combined emotion:</strong> {entry.fused_emotion || "—"}</p>
-                  <p><strong>Mood:</strong> {entry.mood_score ?? "—"}/10</p>
-                  <p><strong>Sleep:</strong> {entry.sleep_hours ?? "—"} hours</p>
-                  <p><strong>Screen time:</strong> {entry.screen_time ?? "—"} hours</p>
-                  <p>
-                    <strong>Wellness Strain:</strong> {entry.wellness_score ?? "—"}/100
-                    {entry.wellness_label ? ` (${entry.wellness_label})` : ""}
-                  </p>
-                </div>
-              ))
-            )}
-          </div>
+        <section className="history-section" hidden={view !== "history"}>
+          <HistoryView
+            history={checkinHistory}
+            loading={historyLoading}
+            error={historyError}
+            onRefresh={fetchCheckinHistory}
+          />
         </section>
 
         {view !== "chat" && (
